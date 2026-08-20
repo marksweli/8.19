@@ -7,7 +7,8 @@ coupled by Schiller-Naumann + Richardson-Zaki drag, mixture equation of state,
 Smagorinsky SPS and Ahilan-Sleath sediment viscosity.
 
 Experiment 08C1: dp=0.8 mm, omega_s=15.45 cm/s, q0=5 cm^2, alpha_s0=0.606,
-domain 1 m x 1 m, particle/grid spacing Delta=0.005 m.
+domain 1 m x 1 m, background cell h=0.005 m with 2 material points per cell per
+direction, i.e. a material-point (SPS filter) spacing Delta=0.0025 m.
 """
 from geotaichi import *
 import numpy as np, glob
@@ -16,7 +17,9 @@ def main():
     init(dim=2, arch='cpu', cpu_max_num_threads=16)
     mpm = MPM()
 
-    G = 9.8; h = 0.0025; H = 1.0
+    G = 9.8; h = 0.005; H = 1.0
+    npic = 2                            # material points per cell per direction
+    dx = h / npic                       # material-point spacing = SPS filter scale Delta
     rho_f0 = 1000.; rho_s = 2650.
     dp = 0.0008; nu_f0 = 1e-6
     cs_smag = 0.100; sc = 1.0; alpha_sm = 0.65
@@ -24,8 +27,12 @@ def main():
     gamma_prime = 7.; n = 5
     alpha_s0 = 0.606
 
-    ms_side = np.sqrt(5e-4)             # q0 = 5 cm^2
-    mx0 = 0.5 - ms_side / 2; my0 = H - ms_side
+    # q0 = 5 cm^2. The block is snapped onto the material-point lattice so that the
+    # surrounding clear-water points are generated on the SAME lattice and no point of the
+    # water body ends up inside (or on top of) the sediment block.
+    ms_side = round(np.sqrt(5e-4) / dx) * dx        # 9 * 0.0025 m -> q0 = 5.06 cm^2
+    mx0 = round((0.5 - ms_side / 2) / dx) * dx
+    my0 = H - ms_side
 
     mpm.set_configuration(domain=[H, H], background_damping=0.0, alphaPIC=0.85,
         mapping='USL', shape_function='QuadBSpline', gravity=[0., -G],
@@ -39,7 +46,7 @@ def main():
             'WaterKinematicViscosity': nu_f0, 'SmagorinskyCoefficient': cs_smag,
             'SchmidtNumber': sc, 'MaxConcentration': alpha_sm, 'SoundSpeed': c0,
             'TaitExponent': gamma_prime, 'DampingExponent': n, 'ElementLength': h,
-            'FilterScale': 0.0025, 'cL': 0.5}
+            'FilterScale': dx, 'cL': 0.5}
     water = dict(base); water.update({'MaterialID': 1, 'Concentration': 0.0})
     mud = dict(base); mud.update({'MaterialID': 2, 'Concentration': alpha_s0})
     mpm.add_material(model='TwoFluidSediment', material=water)
@@ -48,13 +55,24 @@ def main():
     mpm.add_element({'ElementType': 'Q4N2D', 'ElementSize': [h, h]})
     cs = {'InternalStress': [0., 0., 0., 0., 0., 0.]}
 
+    # The clear water is generated as three rectangles that tile the domain around the
+    # sediment block. Overlapping a 'mud' block on top of a full-domain water block (as in
+    # the single-phase example) would put two material points in the same cell and double
+    # the local density, which is unphysical for the two-fluid model: here one single set
+    # of material points carries BOTH phases, and the sediment block is simply the subset
+    # of points whose initial concentration is alpha_s0.
     mpm.add_region([
-        {'Name': 'full_water', 'Type': 'Rectangle2D', 'BoundingBoxPoint': [0., 0.], 'BoundingBoxSize': [1., 1.], 'ydirection': [0., 1.]},
+        {'Name': 'water_bottom', 'Type': 'Rectangle2D', 'BoundingBoxPoint': [0., 0.], 'BoundingBoxSize': [H, my0], 'ydirection': [0., 1.]},
+        {'Name': 'water_left', 'Type': 'Rectangle2D', 'BoundingBoxPoint': [0., my0], 'BoundingBoxSize': [mx0, ms_side], 'ydirection': [0., 1.]},
+        {'Name': 'water_right', 'Type': 'Rectangle2D', 'BoundingBoxPoint': [mx0 + ms_side, my0], 'BoundingBoxSize': [H - mx0 - ms_side, ms_side], 'ydirection': [0., 1.]},
         {'Name': 'mud', 'Type': 'Rectangle2D', 'BoundingBoxPoint': [mx0, my0], 'BoundingBoxSize': [ms_side, ms_side], 'ydirection': [0., 1.]}
     ])
+    water_template = {'nParticlesPerCell': npic, 'BodyID': 0, 'MaterialID': 1, 'ParticleStress': cs, 'InitialVelocity': [0., 0.], 'FixVelocity': ['Free', 'Free']}
     mpm.add_body({'Template': [
-        {'RegionName': 'full_water', 'nParticlesPerCell': 1, 'BodyID': 0, 'MaterialID': 1, 'ParticleStress': cs, 'InitialVelocity': [0., 0.], 'FixVelocity': ['Free', 'Free']},
-        {'RegionName': 'mud', 'nParticlesPerCell': 1, 'BodyID': 0, 'MaterialID': 2, 'ParticleStress': cs, 'InitialVelocity': [0., 0.], 'FixVelocity': ['Free', 'Free']}
+        dict(water_template, RegionName='water_bottom'),
+        dict(water_template, RegionName='water_left'),
+        dict(water_template, RegionName='water_right'),
+        {'RegionName': 'mud', 'nParticlesPerCell': npic, 'BodyID': 0, 'MaterialID': 2, 'ParticleStress': cs, 'InitialVelocity': [0., 0.], 'FixVelocity': ['Free', 'Free']}
     ]})
     mpm.add_boundary_condition(boundary=[
         {'BoundaryType': 'ReflectionConstraint', 'Norm': [0., -1.], 'StartPoint': [0., 0.], 'EndPoint': [1., 0.]},

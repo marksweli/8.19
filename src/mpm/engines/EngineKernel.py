@@ -2690,20 +2690,31 @@ def kernel_force_p2g_twofluid2D(total_nodes: int, particleNum: int, gravity: ti.
             fex_f, fex_s = particle[np]._compute_external_force(gravity)
             fInt_f, fInt_s = particle[np]._compute_internal_force()
             drag_f = particle[np]._compute_drag_force()
-            # Eq 4.41 + 4.98/4.101: small-scale fluctuation momentum exchange via eps_s
-            # (water gets +, sediment gets the equal-and-opposite force). alpha_s cancels
-            # with d(ln alpha_s) = d(alpha_s)/alpha_s, so only d alpha_s/dx is needed.
+            # Eq 4.41 + 4.42: small-scale fluctuation momentum exchange via eps_s
+            # (water gets +, sediment gets the equal-and-opposite force). Eq. 4.55 keeps
+            # d(alpha_s)/dx for the water phase; dividing the sediment share by m_s turns
+            # the same expression into the d(ln alpha_s)/dx form of Eq. 4.68.
             concentration = particle[np].concentration
             alpha_f = ti.max(1.0 - concentration, 1e-6)
-            diff_force_f = particle[np].vol * particle[np].gamma * particle[np].eps_s / alpha_f * particle[np].concentration_gradient
-            # Eq 4.91/4.101: sediment viscous concentration-gradient term tau_s,ij* d(ln alpha_s)/dx_j
+            volume = particle[np].vol
+            conc_gradient = particle[np].concentration_gradient
+            diff_force_f = volume * particle[np].gamma * particle[np].eps_s / alpha_f * conc_gradient
+            # Eq. 4.52 / 4.65 / 4.68: the pressure term of each phase is alpha_k * dp/dx_i,
+            # NOT the divergence d(alpha_k p)/dx_i produced by the total-stress internal
+            # force. Restore the non-conservative form by adding the body force
+            # + p d(alpha_k)/dx_i (equal and opposite for the two phases, so momentum is
+            # still conserved). Without it, a spurious force ~ p * grad(alpha_s), which is
+            # several times gravity at the edge of a dense sediment cloud, tears the cloud
+            # apart. NOTE: replacing the whole pressure term by a body force built from a
+            # nodal pressure gradient was tried and is unstable (the smoothed gradient is
+            # inconsistent with the free surface and the weakly-compressible EOS), so the
+            # conservative internal force + correction is kept.
+            pressure_grad_correction = volume * particle[np].pressure_eff * conc_gradient
+            # Eq. 4.68 terms 1-2: the particle travels with u_f, so the sediment momentum
+            # equation retains the relative-velocity advection -(u_s - u_f) . grad(u_s).
             grad_s = particle[np].sediment_velocity_gradient
-            ln_grad = particle[np].concentration_gradient / ti.max(concentration, 1e-8)
-            tau_xx = particle[np].nu_s_eff * 2.0 * grad_s[0, 0]
-            tau_yy = particle[np].nu_s_eff * 2.0 * grad_s[1, 1]
-            tau_xy = particle[np].nu_s_eff * (grad_s[0, 1] + grad_s[1, 0])
-            visc_grad_s = vec2f(particle[np].ms * (tau_xx * ln_grad[0] + tau_xy * ln_grad[1]),
-                                particle[np].ms * (tau_xy * ln_grad[0] + tau_yy * ln_grad[1]))
+            slip = particle[np].vs - particle[np].v
+            advect_s = -particle[np].ms * (grad_s @ slip)
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
                 shape_fn = shapefn[ln]
@@ -2715,8 +2726,8 @@ def kernel_force_p2g_twofluid2D(total_nodes: int, particleNum: int, gravity: ti.
                                     dshape_fn[1] * fInt_f[1] + dshape_fn[0] * fInt_f[3]])
                 internal_s = vec2f([dshape_fn[0] * fInt_s[0] + dshape_fn[1] * fInt_s[3],
                                     dshape_fn[1] * fInt_s[1] + dshape_fn[0] * fInt_s[3]])
-                node[nodeID, bodyID]._update_nodal_force(external_f + internal_f + drag_force_f + shape_fn * diff_force_f,
-                                                          external_s + internal_s - drag_force_f + shape_fn * (visc_grad_s - diff_force_f))
+                node[nodeID, bodyID]._update_nodal_force(external_f + internal_f + drag_force_f + shape_fn * (diff_force_f - pressure_grad_correction),
+                                                          external_s + internal_s - drag_force_f + shape_fn * (advect_s + pressure_grad_correction - diff_force_f))
 
 
 @ti.kernel
@@ -2805,6 +2816,7 @@ def kernel_compute_stress_strain_twofluid2D(start_index: int, end_index: int, dt
             nu_s0 = matProps.sediment_molecular_viscosity(concentration)
             nu_sps_s = matProps.smagorinsky_viscosity(strain_s, concentration)
             particle[np].pressure = pressure
+            particle[np].pressure_eff = pressure_eff
             particle[np].stress = stress_f
             particle[np].stress_s = stress_s
             particle[np].gamma = gamma
@@ -2839,7 +2851,7 @@ def kernel_concentration_normalize_twofluid2D(cutoff: float, node: ti.template()
 
 @ti.kernel
 def kernel_concentration_gradient_g2p_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), dshapefn: ti.template(), node_size: ti.template()):
-    # G2P of the concentration gradient: d alpha_s / dx_i = sum_b conc_b dW_bi/dx_i
+    # G2P of the concentration gradient: d alpha_s / dx_i = sum_b conc_b dN_b/dx_i
     for np in range(particleNum):
         if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
             bodyID = int(particle[np].bodyID)
@@ -2952,7 +2964,7 @@ def kernel_sediment_upwind_twofluid2D(dt: ti.template(), gnum: ti.types.vector(2
 
 
 @ti.kernel
-def kernel_sediment_g2p_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+def kernel_sediment_g2p_twofluid2D(total_nodes: int, particleNum: int, max_concentration: float, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
     for np in range(particleNum):
         if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
             bodyID = int(particle[np].bodyID)
@@ -2966,7 +2978,7 @@ def kernel_sediment_g2p_twofluid2D(total_nodes: int, particleNum: int, node: ti.
                     delta_ms += shape_fn * (node[nodeID, bodyID].msed - node[nodeID, bodyID].ms) / wsum
             particle[np].ms = ti.max(particle[np].ms + delta_ms, 0.)
             concentration = particle[np].ms / (particle[np].rho_s * particle[np].vol)
-            particle[np].concentration = ti.min(concentration, 1.0)
+            particle[np].concentration = ti.min(concentration, max_concentration)
             particle[np].m = particle[np].mf + particle[np].ms
 
 @ti.kernel

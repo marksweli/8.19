@@ -65,7 +65,7 @@ class ULExplicitTwoFluidEngine(ULExplicitEngine):
         if self._ms_ref <= 0.:
             self._ms_ref = kernel_sum_sediment_mass(particle_num, scene.particle)
         kernel_sediment_upwind_twofluid2D(sims.dt, scene.element.gnum, scene.element.grid_size, scene.node)
-        kernel_sediment_g2p_twofluid2D(scene.element.grid_nodes, particle_num, scene.node, scene.particle, scene.element.LnID, scene.element.shape_fn, scene.element.node_size)
+        kernel_sediment_g2p_twofluid2D(scene.element.grid_nodes, particle_num, scene.material.matProps[1].alpha_sm, scene.node, scene.particle, scene.element.LnID, scene.element.shape_fn, scene.element.node_size)
         # enforce exact sediment-mass conservation (first-order upwind + FLIP
         # back-mapping can accumulate a small round-off / overshoot drift)
         total = kernel_sum_sediment_mass(particle_num, scene.particle)
@@ -98,6 +98,8 @@ class ULExplicitTwoFluidEngine(ULExplicitEngine):
     def usl_updating(self, sims: Simulation, scene: myScene, neighbor=None):
         if int(sims.current_step) == 0:
             self.hydrostatic_init(sims, scene)
+            # the pressure body force of the first step needs a valid particle pressure
+            self.compute_stress_strains(sims, scene)
         self.calculate_interpolation(sims, scene)
         self.compute_nodal_kinematic(sims, scene)
         self.compute_grid_velcity(sims, scene)
