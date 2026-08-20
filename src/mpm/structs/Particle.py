@@ -383,6 +383,7 @@ class ParticleCloudTwoFluid2D:
     stress: vec6f     # water-phase total stress  sigma_f  = -alpha_f p I + alpha_f tau_f
     stress_s: vec6f   # sediment-phase total stress sigma_s = -alpha_s p I + alpha_s tau_s
     pressure: float   # shared mixture pressure p_f (Eq 4.77)
+    pressure_eff: float   # pressure actually entering the momentum equation (p_f + artificial bulk pressure)
     gamma: float      # drag coupling coefficient (Eq 4.37)
     eps_s: float      # sediment SPS diffusivity eps_s = nu_f^SPS / Sc (Eq 4.41)
     nu_s_eff: float   # sediment effective kinematic viscosity nu_s0 + nu_s^SPS
@@ -408,6 +409,7 @@ class ParticleCloudTwoFluid2D:
         self.stress = float(stress)
         self.stress_s = float(stress_s)
         self.pressure = float(pressure)
+        self.pressure_eff = float(pressure)
         self.rho_s = float(rho_s)
         self.fluid_velocity_gradient = float(fluid_velocity_gradient)
         self.sediment_velocity_gradient = float(sediment_velocity_gradient)
@@ -429,6 +431,7 @@ class ParticleCloudTwoFluid2D:
         self.v = init_v
         self.vs = init_v
         self.pressure = 0.
+        self.pressure_eff = 0.
         self.gamma = 0.
         self.eps_s = 0.
         self.nu_s_eff = 0.
