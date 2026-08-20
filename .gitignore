@@ -25,3 +25,9 @@ dist/
 geotaichi.egg-info/
 setup.py
 push_pypi.sh
+
+*.Identifier
+*.pid
+PROXY
+__pycache__/
+.claude/settings.local.json

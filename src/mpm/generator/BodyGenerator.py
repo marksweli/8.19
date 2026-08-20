@@ -120,6 +120,30 @@ class BodyGenerator(Generator):
         if bodyID > scene.grid_level - 1:
             raise RuntimeError(f"Keyword:: /bodyID/ must be smaller than {scene.grid_level}")
 
+    def _resolve_particle_porosity(self, template, material_porosity, particle_count):
+        porosity = DictIO.GetAlternative(template, "Porosity", material_porosity)
+        if isinstance(porosity, (np.ndarray, list, tuple)):
+            porosity = np.asarray(porosity, dtype=np.float64).reshape(-1)
+            if porosity.shape[0] != particle_count:
+                raise RuntimeError(f"Keyword:: /Porosity/ length ({porosity.shape[0]}) should equal particle count ({particle_count})")
+        elif isinstance(porosity, (int, float)):
+            porosity = np.repeat(float(porosity), particle_count)
+        else:
+            raise RuntimeError("Keyword:: /Porosity/ should be a scalar or an array-like")
+        return np.ascontiguousarray(porosity)
+
+    def _resolve_particle_concentration(self, template, material_concentration, particle_count):
+        concentration = DictIO.GetAlternative(template, "Concentration", material_concentration)
+        if isinstance(concentration, (np.ndarray, list, tuple)):
+            concentration = np.asarray(concentration, dtype=np.float64).reshape(-1)
+            if concentration.shape[0] != particle_count:
+                raise RuntimeError(f"Keyword:: /Concentration/ length ({concentration.shape[0]}) should equal particle count ({particle_count})")
+        elif isinstance(concentration, (int, float)):
+            concentration = np.repeat(float(concentration), particle_count)
+        else:
+            raise RuntimeError("Keyword:: /Concentration/ should be a scalar or an array-like")
+        return np.ascontiguousarray(concentration)
+
     def add_body(self, scene: myScene):
         expected_total_particle_number = 0
         if type(self.myTemplate) is dict:
@@ -187,8 +211,12 @@ class BodyGenerator(Generator):
                     if not self.sims.random_field:
                         density = material.matProps[materialID].solid_density
                     densityf = material.matProps[materialID].fluid_density
-                    porosity = material.matProps[materialID].porosity
+                    porosity = self._resolve_particle_porosity(template, material.matProps[materialID].porosity, particle_count)
                     permeability = material.matProps[materialID].permeability
+                if self.sims.material_type == "TwoFluidSediment":
+                    densitys = material.matProps[materialID].rho_s
+                    densityf = material.matProps[materialID].rho_f0
+                    concentration = self._resolve_particle_concentration(template, material.matProps[materialID].concentration0, particle_count)
                 if materialID <= 0:
                     raise RuntimeError(f"Material ID {materialID} should be larger than 0")
                 
@@ -216,6 +244,9 @@ class BodyGenerator(Generator):
                     kernel_add_body_2D(particles, particleNum, start_particle_num, end_particle_num, self.particle, particle_volume, bodyID, materialID, density, init_v, fix_v)
                 elif self.sims.material_type == 'TwoPhaseSingleLayer':
                     kernel_add_body_twophase2D(particles, particleNum, start_particle_num, end_particle_num, self.particle, particle_volume, bodyID, materialID, density, densityf, porosity, permeability, init_v, fix_v)
+                    kernel_apply_drag_factor_(particleNum, particleNum + particle_count, self.sims.drag_factor, particles)
+                elif self.sims.material_type == 'TwoFluidSediment':
+                    kernel_add_body_twofluid2D(particles, particleNum, start_particle_num, end_particle_num, self.particle, particle_volume, bodyID, materialID, densitys, densityf, concentration, init_v, fix_v)
             self.set_particle_stress(scene, particleNum, particle_count, particle_stress)
             scene.push_psize(np.repeat([psize], particle_count, axis=0))
             traction = DictIO.GetAlternative(template, "Traction", {})
@@ -261,8 +292,12 @@ class BodyGenerator(Generator):
                 if not self.sims.random_field:
                     density = material.matProps[materialID].solid_density
                 densityf = material.matProps[materialID].fluid_density
-                porosity = material.matProps[materialID].porosity
+                porosity = self._resolve_particle_porosity(template, material.matProps[materialID].porosity, self.insert_particle_num[None])
                 permeability = material.matProps[materialID].permeability
+            if self.sims.material_type == "TwoFluidSediment":
+                densitys = material.matProps[materialID].rho_s
+                densityf = material.matProps[materialID].rho_f0
+                concentration = self._resolve_particle_concentration(template, material.matProps[materialID].concentration0, self.insert_particle_num[None])
             if materialID <= 0:
                 raise RuntimeError(f"Material ID {materialID} should be larger than 0")
             
@@ -291,7 +326,10 @@ class BodyGenerator(Generator):
                 kernel_add_body_2D(particles, particleNum, 0, self.insert_particle_num[None], self.particle, particle_volume, bodyID, materialID, density, init_v, fix_v)
             elif self.sims.material_type == 'TwoPhaseSingleLayer':
                 kernel_add_body_twophase2D(particles, particleNum, 0, self.insert_particle_num[None], self.particle, particle_volume, bodyID, materialID, density, densityf, porosity, permeability, init_v, fix_v)
-        
+                kernel_apply_drag_factor_(particleNum, particleNum + self.insert_particle_num[None], self.sims.drag_factor, particles)
+            elif self.sims.material_type == 'TwoFluidSediment':
+                kernel_add_body_twofluid2D(particles, particleNum, 0, self.insert_particle_num[None], self.particle, particle_volume, bodyID, materialID, densitys, densityf, concentration, init_v, fix_v)
+
         self.set_particle_stress(scene, particleNum, self.insert_particle_num[None], particle_stress)
         scene.push_psize(np.repeat([psize], self.insert_particle_num[None], axis=0))
         traction = DictIO.GetAlternative(template, "Traction", {})

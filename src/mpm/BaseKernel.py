@@ -65,20 +65,32 @@ def find_max_velocity_(particleNum: int, particle: ti.template()) -> float:
     return max_vel
 
 
+@ti.func
+def _characteristic_radius_from_volume(vol: float, dimension: int) -> float:
+    radius = 0.
+    if dimension == 2:
+        radius = ti.sqrt(ti.max(vol, 0.) / ti.math.pi)
+    elif dimension == 3:
+        radius = ti.pow(0.75 * ti.max(vol, 0.) / ti.math.pi, 1. / 3.)
+    else:
+        radius = 0.
+    return radius
+
+
 @ti.kernel
-def find_particle_max_radius_(particleNum: int, particle: ti.template()) -> float:
+def find_particle_max_radius_(particleNum: int, particle: ti.template(), dimension: int) -> float:
     max_radius = 0.
     for np in range(particleNum):
-        radius = particle[np].rad
+        radius = _characteristic_radius_from_volume(particle[np].vol, dimension)
         ti.atomic_max(max_radius, radius)
     return max_radius
 
 
 @ti.kernel
-def find_particle_min_radius_(particleNum: int, particle: ti.template()) -> float:
+def find_particle_min_radius_(particleNum: int, particle: ti.template(), dimension: int) -> float:
     min_radius = MThreshold
     for np in range(particleNum):
-        radius = particle[np].rad
+        radius = _characteristic_radius_from_volume(particle[np].vol, dimension)
         ti.atomic_min(min_radius, radius)
     return min_radius
 
@@ -236,11 +248,13 @@ def check_in_domain(domain: ti.types.vector(3, float), particleNum: int, particl
 def is_in_domain(domain, position):
     in_domain = 1
     if in_domain == 1 and position[0] < Threshold: in_domain = 0
-    elif in_domain == 1 and position[1] < Threshold: in_domain = 0
-    elif in_domain == 1 and position[2] < Threshold: in_domain = 0
-    elif in_domain == 1 and position[0] > domain[0]: in_domain = 0
-    elif in_domain == 1 and position[1] > domain[1]: in_domain = 0
-    elif in_domain == 1 and position[2] > domain[2]: in_domain = 0
+    if in_domain == 1 and position[1] < Threshold: in_domain = 0
+    if ti.static(position.n > 2):
+        if in_domain == 1 and position[2] < Threshold: in_domain = 0
+    if in_domain == 1 and position[0] > domain[0]: in_domain = 0
+    if in_domain == 1 and position[1] > domain[1]: in_domain = 0
+    if ti.static(position.n > 2):
+        if in_domain == 1 and position[2] > domain[2]: in_domain = 0
     return in_domain
 
 

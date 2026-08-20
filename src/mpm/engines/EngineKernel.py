@@ -1,6 +1,7 @@
 import taichi as ti
 
 from src.physics_model.consititutive_model.MaterialKernel import get_angular_velocity
+from src.physics_model.consititutive_model.infinitesimal_strain.MaterialKernel import calculate_strain_rate2D
 from src.utils.constants import Threshold, ZEROMAT4x4, ZEROMAT6x3, ZEROVEC2f, ZEROVEC3f, ZEROMAT2x2, ZEROMAT3x3, DELTA2D, DELTA, EYE
 from src.utils.MatrixFunction import truncation, trace
 from src.utils.ScalarFunction import vectorize_id, linearize, sgn
@@ -884,7 +885,7 @@ def kernel_external_force_p2g_twophase(total_nodes: int, gravity: ti.types.vecto
         if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
             bodyID = int(particle[np].bodyID)
             fex, fexf = particle[np]._compute_external_force(gravity)
-            drag = particle[np]._compute_drag_force()
+            drag = particle[np]._compute_drag_force(gravity)
             offset = np * total_nodes
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
@@ -904,7 +905,7 @@ def kernel_force_p2g_twophase(total_nodes: int, particleNum: int, gravity: ti.ty
             bodyID = int(particle[np].bodyID)
             fex, fexf = particle[np]._compute_external_force(gravity)
             fInt, fintf = particle[np]._compute_internal_force()
-            drag = particle[np]._compute_drag_force()
+            drag = particle[np]._compute_drag_force(gravity)
             offset = np * total_nodes
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
@@ -932,7 +933,7 @@ def kernel_force_p2g_twophase2D(total_nodes: int, particleNum: int, gravity: ti.
             bodyID = int(particle[np].bodyID)
             fex, fexf = particle[np]._compute_external_force(gravity)
             fInt, fintf = particle[np]._compute_internal_force()
-            drag = particle[np]._compute_drag_force()
+            drag = particle[np]._compute_drag_force(gravity)
             offset = np * total_nodes
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
@@ -958,7 +959,7 @@ def kernel_force_bbar_p2g_twophase2D(total_nodes: int, particleNum: int, gravity
             bodyID = int(particle[np].bodyID)
             fex, fexf = particle[np]._compute_external_force(gravity)
             fInt, fintf = particle[np]._compute_internal_force()
-            drag = particle[np]._compute_drag_force()
+            drag = particle[np]._compute_drag_force(gravity)
             offset = np * total_nodes
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
@@ -987,7 +988,7 @@ def kernel_force_p2g_twophase_2DAxisy(total_nodes: int, particleNum: int, gravit
             position = particle[np].x
             fex, fexf = particle[np]._compute_external_force(gravity)
             fInt, fintf = particle[np]._compute_internal_force()
-            drag = particle[np]._compute_drag_force()
+            drag = particle[np]._compute_drag_force(gravity)
             offset = np * total_nodes
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
@@ -1015,7 +1016,7 @@ def kernel_force_bbar_p2g_twophase_2DAxisy(total_nodes: int, particleNum: int, g
             position = particle[np].x
             fex, fexf = particle[np]._compute_external_force(gravity)
             fInt, fintf = particle[np]._compute_internal_force()
-            drag = particle[np]._compute_drag_force()
+            drag = particle[np]._compute_drag_force(gravity)
             offset = np * total_nodes
             for ln in range(offset, offset + int(node_size[np])):
                 nodeID = LnID[ln]
@@ -1399,20 +1400,18 @@ def kernel_compute_grid_kinematic(cutoff: float, damp: float, node: ti.template(
                 node[ng, nb]._compute_nodal_kinematic(damp, dt) 
 
 @ti.kernel
-def kernel_compute_grid_kinematic_fluid(cutoff: float, damp: float, node: ti.template(), dt: ti.template()):
+def kernel_compute_grid_kinematic_fluid(cutoff: float, damp: float, a_limit: float, node: ti.template(), dt: ti.template()):
     # ti.block_local(dt)
     for ng in range(node.shape[0]):
         for nb in range(node.shape[1]):
-            if node[ng, nb].mf > cutoff:
-                node[ng, nb]._compute_nodal_kinematic_fluid(damp, dt)
+            node[ng, nb]._compute_nodal_kinematic_fluid(damp, dt, cutoff, a_limit)
 
 @ti.kernel
-def kernel_compute_grid_kinematic_solid(cutoff: float, damp: float, node: ti.template(), dt: ti.template()):
+def kernel_compute_grid_kinematic_solid(cutoff: float, damp: float, a_limit: float, node: ti.template(), dt: ti.template()):
     # ti.block_local(dt)
     for ng in range(node.shape[0]):
         for nb in range(node.shape[1]):
-            if node[ng, nb].ms > cutoff:
-                node[ng, nb]._compute_nodal_kinematic_solid(damp, dt)
+            node[ng, nb]._compute_nodal_kinematic_solid(damp, dt, cutoff, a_limit)
 
 @ti.kernel
 def kernel_grid_kinematic_integration(cutoff: float, node: ti.template()):
@@ -1566,7 +1565,8 @@ def kernel_compute_stress_strain_twophase(start_index: int, end_index: int, dt: 
         if int(particle[np].active) == 1:
             solid_velocity_gradient, fluid_velocity_gradient = particle[np].solid_velocity_gradient, particle[np].fluid_velocity_gradient
             previous_stress, porosity = particle[np].stress, particle[np].porosity
-            particle[np].pressure -= matProps.ComputePressure(solid_velocity_gradient, fluid_velocity_gradient, porosity, dt)
+            dp = matProps.ComputePressure(solid_velocity_gradient, fluid_velocity_gradient, porosity, dt)
+            particle[np].pressure = particle[np].pressure - dp
             particle[np].stress = matProps.ComputeStress(np, previous_stress, solid_velocity_gradient, stateVars, dt)
 
 @ti.kernel
@@ -1577,8 +1577,16 @@ def kernel_compute_stress_strain_twophase2D(start_index: int, end_index: int, dt
         if int(particle[np].active) == 1:
             solid_velocity_gradient, fluid_velocity_gradient = particle[np].solid_velocity_gradient, particle[np].fluid_velocity_gradient
             previous_stress, porosity = particle[np].stress, particle[np].porosity
-            particle[np].pressure -= matProps.ComputePressure(solid_velocity_gradient, fluid_velocity_gradient, porosity, dt)
+            dp = matProps.ComputePressure(solid_velocity_gradient, fluid_velocity_gradient, porosity, dt)
+            particle[np].pressure = particle[np].pressure - dp
             particle[np].stress = matProps.ComputeStress2D(np, previous_stress, solid_velocity_gradient, stateVars, dt)
+
+
+@ti.kernel
+def kernel_apply_pore_pressure_bc_free_surface(particleNum: int, pressure_value: float, particle: ti.template()):
+    for np in range(particleNum):
+        if int(particle[np].active) == 1 and int(particle[np].free_surface) == 1:
+            particle[np].pressure = pressure_value
 
 # ========================================================= #
 #                 Update velocity gradient                  #
@@ -2629,8 +2637,357 @@ def kernel_update_displacement_gradient_bbar(total_nodes: int, start_index: int,
             previous_volume = particle[np].vol0
             particle[np].vol = previous_volume * matProps.update_particle_volume_bbar(np, strain_incre_trace / dt[None], stateVars, dt)
 
+
+# ========================================================= #
+#       Water-Sediment Two-Fluid (TwoFluidSediment)         #
+# ========================================================= #
 @ti.kernel
-def kernel_update_displacement_gradient_2D(total_nodes: int, start_index: int, end_index: int, dt: ti.template(), node: ti.template(), particle: ti.template(), materialID: ti.template(), matProps: ti.template(), stateVars: ti.template(), 
+def kernel_mass_momentum_p2g_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+    ti.block_local(node.m)
+    ti.block_local(node.mf)
+    ti.block_local(node.ms)
+    ti.block_local(node.wsum)
+    for d in ti.static(range(2)):
+        ti.block_local(node.momentum_f.get_scalar_field(d))
+        ti.block_local(node.momentum_s.get_scalar_field(d))
+    for np in range(particleNum):
+        if int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            mass = particle[np].m
+            mass_f = particle[np].mf
+            mass_s = particle[np].ms
+            velocity_f = particle[np].v
+            velocity_s = particle[np].vs
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                shape_fn = shapefn[ln]
+                nmass = shape_fn * mass
+                nmass_f = shape_fn * mass_f
+                nmass_s = shape_fn * mass_s
+                node[nodeID, bodyID]._update_nodal_mass(nmass, nmass_f, nmass_s)
+                node[nodeID, bodyID]._update_nodal_momentum(nmass_f * velocity_f, nmass_s * velocity_s)
+                node[nodeID, bodyID].wsum += shape_fn
+
+
+@ti.kernel
+def kernel_compute_grid_velocity_twofluid2D(cutoff: float, node: ti.template()):
+    for ng in range(node.shape[0]):
+        for nb in range(node.shape[1]):
+            node[ng, nb]._compute_nodal_velocity(cutoff)
+
+
+@ti.kernel
+def kernel_force_p2g_twofluid2D(total_nodes: int, particleNum: int, gravity: ti.types.vector(3, float), node: ti.template(), particle: ti.template(),
+                                LnID: ti.template(), shapefn: ti.template(), dshapefn: ti.template(), node_size: ti.template()):
+    for d in ti.static(range(2)):
+        ti.block_local(node.force_f.get_scalar_field(d))
+        ti.block_local(node.force_s.get_scalar_field(d))
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            fex_f, fex_s = particle[np]._compute_external_force(gravity)
+            fInt_f, fInt_s = particle[np]._compute_internal_force()
+            drag_f = particle[np]._compute_drag_force()
+            # Eq 4.41 + 4.98/4.101: small-scale fluctuation momentum exchange via eps_s
+            # (water gets +, sediment gets the equal-and-opposite force). alpha_s cancels
+            # with d(ln alpha_s) = d(alpha_s)/alpha_s, so only d alpha_s/dx is needed.
+            concentration = particle[np].concentration
+            alpha_f = ti.max(1.0 - concentration, 1e-6)
+            diff_force_f = particle[np].vol * particle[np].gamma * particle[np].eps_s / alpha_f * particle[np].concentration_gradient
+            # Eq 4.91/4.101: sediment viscous concentration-gradient term tau_s,ij* d(ln alpha_s)/dx_j
+            grad_s = particle[np].sediment_velocity_gradient
+            ln_grad = particle[np].concentration_gradient / ti.max(concentration, 1e-8)
+            tau_xx = particle[np].nu_s_eff * 2.0 * grad_s[0, 0]
+            tau_yy = particle[np].nu_s_eff * 2.0 * grad_s[1, 1]
+            tau_xy = particle[np].nu_s_eff * (grad_s[0, 1] + grad_s[1, 0])
+            visc_grad_s = vec2f(particle[np].ms * (tau_xx * ln_grad[0] + tau_xy * ln_grad[1]),
+                                particle[np].ms * (tau_xy * ln_grad[0] + tau_yy * ln_grad[1]))
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                shape_fn = shapefn[ln]
+                dshape_fn = dshapefn[ln]
+                external_f = shape_fn * fex_f
+                external_s = shape_fn * fex_s
+                drag_force_f = shape_fn * drag_f
+                internal_f = vec2f([dshape_fn[0] * fInt_f[0] + dshape_fn[1] * fInt_f[3],
+                                    dshape_fn[1] * fInt_f[1] + dshape_fn[0] * fInt_f[3]])
+                internal_s = vec2f([dshape_fn[0] * fInt_s[0] + dshape_fn[1] * fInt_s[3],
+                                    dshape_fn[1] * fInt_s[1] + dshape_fn[0] * fInt_s[3]])
+                node[nodeID, bodyID]._update_nodal_force(external_f + internal_f + drag_force_f + shape_fn * diff_force_f,
+                                                          external_s + internal_s - drag_force_f + shape_fn * (visc_grad_s - diff_force_f))
+
+
+@ti.kernel
+def kernel_compute_grid_kinematic_twofluid_water(cutoff: float, damp: float, a_limit: float, node: ti.template(), dt: ti.template()):
+    for ng in range(node.shape[0]):
+        for nb in range(node.shape[1]):
+            node[ng, nb]._compute_nodal_kinematic_water(damp, dt, cutoff, a_limit)
+
+
+@ti.kernel
+def kernel_compute_grid_kinematic_twofluid_sediment(cutoff: float, damp: float, a_limit: float, node: ti.template(), dt: ti.template()):
+    for ng in range(node.shape[0]):
+        for nb in range(node.shape[1]):
+            node[ng, nb]._compute_nodal_kinematic_sediment(damp, dt, cutoff, a_limit)
+
+
+@ti.kernel
+def kernel_kinemaitc_g2p_twofluid2D(total_nodes: int, alpha: float, dt: ti.template(), particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+    for np in range(particleNum):
+        if int(particle[np].active) == 1:
+            vPICf, vFLIPf = ZEROVEC2f, ZEROVEC2f
+            vPICs, vFLIPs = ZEROVEC2f, ZEROVEC2f
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                shape_fn = shapefn[ln]
+                velocity_f = node[nodeID, bodyID].momentum_f
+                velocity_s = node[nodeID, bodyID].momentum_s
+                acceleration_f = node[nodeID, bodyID].force_f
+                acceleration_s = node[nodeID, bodyID].force_s
+                vPICf += shape_fn * velocity_f
+                vFLIPf += shape_fn * acceleration_f * dt[None]
+                vPICs += shape_fn * velocity_s
+                vFLIPs += shape_fn * acceleration_s * dt[None]
+            particle[np]._update_particle_state(dt, alpha, vPICf, vFLIPf, vPICs, vFLIPs)
+
+
+@ti.kernel
+def kernel_update_velocity_gradient_twofluid_2D(total_nodes: int, start_index: int, end_index: int, dt: ti.template(), node: ti.template(), particle: ti.template(), materialID: ti.template(), matProps: ti.template(), stateVars: ti.template(),
+                                                LnID: ti.template(), dshapefn: ti.template(), node_size: ti.template()):
+    for i in range(start_index, end_index):
+        np = materialID[i]
+        if int(particle[np].active) == 1:
+            fluid_velocity_gradient = ZEROMAT2x2
+            sediment_velocity_gradient = ZEROMAT2x2
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                gvf = node[nodeID, bodyID].momentum_f
+                gvs = node[nodeID, bodyID].momentum_s
+                dshape_fn = dshapefn[ln]
+                fluid_velocity_gradient += outer_product2D(gvf, dshape_fn)
+                sediment_velocity_gradient += outer_product2D(gvs, dshape_fn)
+            # particle advects with the water velocity -> volume evolves by water divergence
+            djacobian = (DELTA2D + dt[None] * fluid_velocity_gradient).determinant()
+            particle[np].vol *= djacobian
+            particle[np].fluid_velocity_gradient = truncation(fluid_velocity_gradient)
+            particle[np].sediment_velocity_gradient = truncation(sediment_velocity_gradient)
+            concentration = particle[np].ms / (particle[np].rho_s * particle[np].vol)
+            particle[np].concentration = matProps.clamp_concentration(concentration)
+
+
+@ti.kernel
+def kernel_compute_stress_strain_twofluid2D(start_index: int, end_index: int, dt: ti.template(), particle: ti.template(), materialID: ti.template(), matProps: ti.template(), stateVars: ti.template()):
+    for i in range(start_index, end_index):
+        np = materialID[i]
+        if int(particle[np].active) == 1:
+            fluid_velocity_gradient = particle[np].fluid_velocity_gradient
+            sediment_velocity_gradient = particle[np].sediment_velocity_gradient
+            concentration = particle[np].concentration
+            alpha_f_rho_f = particle[np].mf / particle[np].vol
+            pressure = matProps.compute_mixture_pressure(alpha_f_rho_f, concentration)
+            pressure = ti.max(pressure, 0.0)
+            volumetric_strain_rate = fluid_velocity_gradient[0, 0] + fluid_velocity_gradient[1, 1]
+            artificial_pressure = matProps.artificial_viscosity(volumetric_strain_rate)
+            pressure_eff = pressure + artificial_pressure
+            stress_f = matProps.compute_water_stress(fluid_velocity_gradient, pressure_eff, concentration, alpha_f_rho_f)
+            stress_s = matProps.compute_sediment_stress(sediment_velocity_gradient, pressure_eff, concentration)
+            gamma = matProps.compute_drag_coefficient(concentration, particle[np].v, particle[np].vs)
+            # closures needed by the momentum exchange / concentration-gradient terms
+            strain_f = calculate_strain_rate2D(fluid_velocity_gradient)
+            strain_s = calculate_strain_rate2D(sediment_velocity_gradient)
+            eps_s = matProps.compute_sediment_diffusivity(strain_f, concentration)
+            nu_s0 = matProps.sediment_molecular_viscosity(concentration)
+            nu_sps_s = matProps.smagorinsky_viscosity(strain_s, concentration)
+            particle[np].pressure = pressure
+            particle[np].stress = stress_f
+            particle[np].stress_s = stress_s
+            particle[np].gamma = gamma
+            particle[np].eps_s = eps_s
+            particle[np].nu_s_eff = nu_s0 + nu_sps_s
+
+
+@ti.kernel
+def kernel_concentration_p2g_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+    # mass-weighted P2G of sediment concentration alpha_s (for gradient computation)
+    ti.block_local(node.conc)
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            concentration = particle[np].concentration
+            mass = particle[np].m
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                node[nodeID, bodyID].conc += shapefn[ln] * concentration * mass
+
+
+@ti.kernel
+def kernel_concentration_normalize_twofluid2D(cutoff: float, node: ti.template()):
+    for ng in range(node.shape[0]):
+        for nb in range(node.shape[1]):
+            if node[ng, nb].m > cutoff:
+                node[ng, nb].conc /= node[ng, nb].m
+            else:
+                node[ng, nb].conc = 0.
+
+
+@ti.kernel
+def kernel_concentration_gradient_g2p_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), dshapefn: ti.template(), node_size: ti.template()):
+    # G2P of the concentration gradient: d alpha_s / dx_i = sum_b conc_b dW_bi/dx_i
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            grad = ZEROVEC2f
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                dshape_fn = dshapefn[ln]
+                conc = node[nodeID, bodyID].conc
+                grad += vec2f(dshape_fn[0] * conc, dshape_fn[1] * conc)
+            particle[np].concentration_gradient = grad
+
+
+@ti.kernel
+def kernel_density_filter_p2g_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+    # Shepard filter numerator/denominator (Eq 4.119): rho_f V = mf / (1 - alpha_s)
+    ti.block_local(node.rhof)
+    ti.block_local(node.volsum)
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            rho_f_vol = particle[np].mf / ti.max(1.0 - particle[np].concentration, 1e-6)
+            vol = particle[np].vol
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                node[nodeID, bodyID].rhof += shapefn[ln] * rho_f_vol
+                node[nodeID, bodyID].volsum += shapefn[ln] * vol
+
+
+@ti.kernel
+def kernel_density_filter_normalize_twofluid2D(cutoff: float, node: ti.template()):
+    for ng in range(node.shape[0]):
+        for nb in range(node.shape[1]):
+            if node[ng, nb].volsum > cutoff:
+                node[ng, nb].rhof /= node[ng, nb].volsum
+            else:
+                node[ng, nb].rhof = 0.
+
+
+@ti.kernel
+def kernel_density_filter_g2p_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+    # Mass-conserving Shepard filter (Eq 4.119): re-interpolate the smoothed phase
+    # density rho_f, then recompute the particle volume so m_f and m_s are unchanged.
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            rho_f_filtered = 0.
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                rho_f_filtered += shapefn[ln] * node[nodeID, bodyID].rhof
+            rho_f_filtered = ti.max(rho_f_filtered, 1e-6)
+            vol_new = particle[np].mf / rho_f_filtered + particle[np].ms / particle[np].rho_s
+            particle[np].vol = vol_new
+            particle[np].concentration = particle[np].ms / (particle[np].rho_s * vol_new)
+
+
+@ti.kernel
+def kernel_hydrostatic_init_twofluid2D(particleNum: int, rho_f0: float, rho_s: float, c0: float, gamma_prime: float, g: float, H: float, particle: ti.template()):
+    # Initialize the weakly-compressible mixture to hydrostatic pressure so the run
+    # does not ring from a p=0 -> hydrostatic transient. Conserves m_f and m_s.
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            y = particle[np].x[1]
+            p_target = rho_f0 * g * (H - y)
+            if p_target > 0.:
+                ratio = (1.0 + gamma_prime * p_target / (rho_f0 * c0 * c0)) ** (1.0 / gamma_prime)
+                rho_f_new = rho_f0 * ratio
+                vol_new = particle[np].mf / rho_f_new + particle[np].ms / rho_s
+                particle[np].vol = vol_new
+                particle[np].concentration = particle[np].ms / (rho_s * vol_new)
+
+
+@ti.kernel
+def kernel_sediment_upwind_twofluid2D(dt: ti.template(), gnum: ti.types.vector(2, int), grid_size: ti.types.vector(2, float), node: ti.template()):
+    # First-order donor-cell upwind of nodal sediment mass with the relative
+    # velocity w = u_s - u_f (Eq. 4.67 second term / SPH Donor-Acceptor 4.93).
+    for ng, nb in node:
+        ix = ng % gnum[0]
+        iy = ng // gnum[0]
+        w = node[ng, nb].momentum_s - node[ng, nb].momentum_f
+        m_old = node[ng, nb].ms
+        wx = w[0]
+        wy = w[1]
+
+        flux_e = 0.
+        if ix + 1 < gnum[0]:
+            ng_e = ng + 1
+            wx_e = node[ng_e, nb].momentum_s[0] - node[ng_e, nb].momentum_f[0]
+            flux_e = ti.max(wx, 0.) * m_old + ti.min(wx_e, 0.) * node[ng_e, nb].ms
+        flux_w = 0.
+        if ix - 1 >= 0:
+            ng_w = ng - 1
+            wx_w = node[ng_w, nb].momentum_s[0] - node[ng_w, nb].momentum_f[0]
+            flux_w = ti.max(wx_w, 0.) * node[ng_w, nb].ms + ti.min(wx, 0.) * m_old
+        flux_n = 0.
+        if iy + 1 < gnum[1]:
+            ng_n = ng + gnum[0]
+            wy_n = node[ng_n, nb].momentum_s[1] - node[ng_n, nb].momentum_f[1]
+            flux_n = ti.max(wy, 0.) * m_old + ti.min(wy_n, 0.) * node[ng_n, nb].ms
+        flux_s = 0.
+        if iy - 1 >= 0:
+            ng_s = ng - gnum[0]
+            wy_s = node[ng_s, nb].momentum_s[1] - node[ng_s, nb].momentum_f[1]
+            flux_s = ti.max(wy_s, 0.) * node[ng_s, nb].ms + ti.min(wy, 0.) * m_old
+
+        divergence = (flux_e - flux_w) / grid_size[0] + (flux_n - flux_s) / grid_size[1]
+        node[ng, nb].msed = m_old - dt[None] * divergence
+
+
+@ti.kernel
+def kernel_sediment_g2p_twofluid2D(total_nodes: int, particleNum: int, node: ti.template(), particle: ti.template(), LnID: ti.template(), shapefn: ti.template(), node_size: ti.template()):
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            bodyID = int(particle[np].bodyID)
+            offset = np * total_nodes
+            delta_ms = 0.
+            for ln in range(offset, offset + int(node_size[np])):
+                nodeID = LnID[ln]
+                shape_fn = shapefn[ln]
+                wsum = node[nodeID, bodyID].wsum
+                if wsum > 1e-12:
+                    delta_ms += shape_fn * (node[nodeID, bodyID].msed - node[nodeID, bodyID].ms) / wsum
+            particle[np].ms = ti.max(particle[np].ms + delta_ms, 0.)
+            concentration = particle[np].ms / (particle[np].rho_s * particle[np].vol)
+            particle[np].concentration = ti.min(concentration, 1.0)
+            particle[np].m = particle[np].mf + particle[np].ms
+
+@ti.kernel
+def kernel_sum_sediment_mass(particleNum: int, particle: ti.template()) -> ti.f64:
+    total = 0.0
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            total += particle[np].ms
+    return total
+
+
+@ti.kernel
+def kernel_rescale_sediment_mass(particleNum: int, particle: ti.template(), scale: float):
+    for np in range(particleNum):
+        if int(particle[np].materialID) > 0 and int(particle[np].active) == 1:
+            particle[np].ms *= scale
+            particle[np].m = particle[np].mf + particle[np].ms
+
+
+@ti.kernel
+def kernel_update_displacement_gradient_2D(total_nodes: int, start_index: int, end_index: int, dt: ti.template(), node: ti.template(), particle: ti.template(), materialID: ti.template(), matProps: ti.template(), stateVars: ti.template(),
                                 LnID: ti.template(), dshapefn: ti.template(), node_size: ti.template()):
     for i in range(start_index, end_index):
         np = materialID[i]

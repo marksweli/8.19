@@ -1,6 +1,8 @@
 from geotaichi import *
 
-init(device_memory_GB=3)
+init(device_memory_GB=3,
+     arch="cpu",
+     cpu_max_num_threads=8, )
 
 mpm = MPM()
 

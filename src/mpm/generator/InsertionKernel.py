@@ -58,6 +58,21 @@ def kernel_apply_pore_pressure_(start: int, end: int, pore_pressure: float, part
         particle[np].pressure += pore_pressure
 
 @ti.kernel
+def kernel_apply_drag_factor_(start: int, end: int, drag_factor: float, particle: ti.template()):
+    for np in range(start, end):
+        particle[np].drag_factor = drag_factor
+
+@ti.kernel
+def kernel_apply_particle_porosity_twophase2D_(start: int, end: int, porosity: ti.types.ndarray(), densitys: ti.types.ndarray(), densityf: float, particle: ti.template()):
+    for np in range(start, end):
+        local = np - start
+        n = porosity[local]
+        particle[np].porosity = n
+        particle[np].ms = particle[np].vol * densitys[local] * (1.0 - n)
+        particle[np].mf = particle[np].vol * densityf * n
+        particle[np].m = particle[np].ms + particle[np].mf
+
+@ti.kernel
 def kernel_activate_cell_(start_point: ti.types.vector(3, float), region_size: ti.types.vector(3, float), nodal_coords: ti.template(), 
                           node_connectivity: ti.template(), cell_active: ti.template(), is_in_region: ti.template()):
     for nc in range(cell_active.shape[0]):
@@ -143,14 +158,22 @@ def kernel_add_body_2D(particles: ti.template(), init_particleNum: int, start_pa
 
 @ti.kernel
 def kernel_add_body_twophase2D(particles: ti.template(), init_particleNum: int, start_particle_num: int, end_particle_num: int, particle: ti.template(), 
-                     particle_volume: float, bodyID: int, materialID: int, densitys: ti.types.ndarray(), densityf: float, porosity: float, permeability: float, init_v: ti.types.vector(2, float), fix_v: ti.types.vector(2, ti.u8)):
+                     particle_volume: float, bodyID: int, materialID: int, densitys: ti.types.ndarray(), densityf: float, porosity: ti.types.ndarray(), permeability: float, init_v: ti.types.vector(2, float), fix_v: ti.types.vector(2, ti.u8)):
     for np in range(end_particle_num - start_particle_num):
         particleID = start_particle_num + np
         particleNum = init_particleNum + np
-        particles[particleNum]._set_essential(particleNum, bodyID, materialID, densitys[np], densityf, porosity, particle_volume, particle[particleID], init_v, fix_v, permeability)
+        particles[particleNum]._set_essential(particleNum, bodyID, materialID, densitys[np], densityf, porosity[np], particle_volume, particle[particleID], init_v, fix_v, permeability)
 
 @ti.kernel
-def kernel_read_particle_file_(particles: ti.template(), particleNum: int, particle_num: int, particle: ti.types.ndarray(), particle_volume: ti.types.ndarray(), 
+def kernel_add_body_twofluid2D(particles: ti.template(), init_particleNum: int, start_particle_num: int, end_particle_num: int, particle: ti.template(),
+                     particle_volume: float, bodyID: int, materialID: int, densitys: float, densityf: float, concentration: ti.types.ndarray(), init_v: ti.types.vector(2, float), fix_v: ti.types.vector(2, ti.u8)):
+    for np in range(end_particle_num - start_particle_num):
+        particleID = start_particle_num + np
+        particleNum = init_particleNum + np
+        particles[particleNum]._set_essential(particleNum, bodyID, materialID, densitys, densityf, concentration[np], particle_volume, particle[particleID], init_v, fix_v)
+
+@ti.kernel
+def kernel_read_particle_file_(particles: ti.template(), particleNum: int, particle_num: int, particle: ti.types.ndarray(), particle_volume: ti.types.ndarray(),
                                bodyID: int, materialID: int, density: ti.types.ndarray(), init_v: ti.types.vector(3, float), fix_v: ti.types.vector(3, int)):
     for np in range(particle_num):
         i = particleNum + np

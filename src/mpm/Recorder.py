@@ -40,6 +40,8 @@ class WriteFile:
             else:
                 if sims.material_type == "TwoPhaseSingleLayer":
                     self.save_particle = self.MonitorParticleTwoPhase
+                elif sims.material_type == "TwoFluidSediment":
+                    self.save_particle = self.MonitorParticleTwoFluid
                 else:
                     if "Implicit" in sims.solver_type:
                         if sims.material_type == "Fluid" or sims.material_type == "TwoPhaseDoubleLayer":
@@ -160,6 +162,7 @@ class WriteFile:
 
     def MonitorParticleTwoPhase(self, sims: Simulation, scene: myScene):
         particle_num = scene.particleNum[0]
+        particleID = scene.particle.particleID.to_numpy()[0:scene.particleNum[0]]
         position = scene.particle.x.to_numpy()[0:scene.particleNum[0]]
         bodyID = scene.particle.bodyID.to_numpy()[0:scene.particleNum[0]]
         materialID = scene.particle.materialID.to_numpy()[0:scene.particleNum[0]]
@@ -182,9 +185,38 @@ class WriteFile:
         state_vars.update({"pressure": pressure})
         self.visualizeParticle(sims, position, velocity, volume, state_vars)
         np.savez(self.particle_path+f'/MPMParticle{sims.current_print:06d}', t_current=sims.current_time, body_num = particle_num, 
-                                                                             bodyID=bodyID, materialID=materialID, active=active, mass=mass, volume=volume, position=position, velocity=velocity, 
+                                                                             particleID=particleID, bodyID=bodyID, materialID=materialID, active=active, mass=mass, volume=volume, position=position, velocity=velocity, 
                                                                              stress=stress, solid_velocity_gradient=solid_velocity_gradient, fluid_velocity_gradient=fluid_velocity_gradient, fix_v=fix_v, state_vars=state_vars, 
                                                                              solid_velocity=solid_velocity, fluid_velocity=fluid_velocity, solid_mass=solid_mass, fluid_mass=fluid_mass, pressure=pressure, permeability=permeability, porosity=porosity)
+
+    def MonitorParticleTwoFluid(self, sims: Simulation, scene: myScene):
+        particle_num = scene.particleNum[0]
+        particleID = scene.particle.particleID.to_numpy()[0:scene.particleNum[0]]
+        position = scene.particle.x.to_numpy()[0:scene.particleNum[0]]
+        bodyID = scene.particle.bodyID.to_numpy()[0:scene.particleNum[0]]
+        materialID = scene.particle.materialID.to_numpy()[0:scene.particleNum[0]]
+        active = scene.particle.active.to_numpy()[0:scene.particleNum[0]]
+        velocity = scene.particle.v.to_numpy()[0:scene.particleNum[0]]
+        sediment_velocity = scene.particle.vs.to_numpy()[0:scene.particleNum[0]]
+        mass = scene.particle.m.to_numpy()[0:scene.particleNum[0]]
+        water_mass = scene.particle.mf.to_numpy()[0:scene.particleNum[0]]
+        sediment_mass = scene.particle.ms.to_numpy()[0:scene.particleNum[0]]
+        volume = scene.particle.vol.to_numpy()[0:scene.particleNum[0]]
+        stress = scene.particle.stress.to_numpy()[0:scene.particleNum[0]]
+        stress_s = scene.particle.stress_s.to_numpy()[0:scene.particleNum[0]]
+        pressure = scene.particle.pressure.to_numpy()[0:scene.particleNum[0]]
+        concentration = scene.particle.concentration.to_numpy()[0:scene.particleNum[0]]
+        gamma = scene.particle.gamma.to_numpy()[0:scene.particleNum[0]]
+        fluid_velocity_gradient = scene.particle.fluid_velocity_gradient.to_numpy()[0:scene.particleNum[0]]
+        sediment_velocity_gradient = scene.particle.sediment_velocity_gradient.to_numpy()[0:scene.particleNum[0]]
+        fix_v = scene.particle.fix_v.to_numpy()[0:scene.particleNum[0]]
+        state_vars: dict = scene.material.get_state_vars_dict(start_index=0, end_index=scene.particleNum[0])
+        state_vars.update({"pressure": pressure, "concentration": concentration})
+        self.visualizeParticle(sims, position, velocity, volume, state_vars)
+        np.savez(self.particle_path+f'/MPMParticle{sims.current_print:06d}', t_current=sims.current_time, body_num = particle_num,
+                                                                             particleID=particleID, bodyID=bodyID, materialID=materialID, active=active, mass=mass, volume=volume, position=position, velocity=velocity,
+                                                                             stress=stress, stress_s=stress_s, fluid_velocity_gradient=fluid_velocity_gradient, sediment_velocity_gradient=sediment_velocity_gradient, fix_v=fix_v, state_vars=state_vars,
+                                                                             sediment_velocity=sediment_velocity, water_mass=water_mass, sediment_mass=sediment_mass, pressure=pressure, concentration=concentration, gamma=gamma)
 
     def MonitorIncompressibleParticleCoupling(self, sims: Simulation, scene: myScene):
         particle_num = scene.particleNum[0]

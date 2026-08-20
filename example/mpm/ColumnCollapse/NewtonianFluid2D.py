@@ -1,6 +1,6 @@
 from geotaichi import *
 
-init(dim=2, device_memory_GB=3.7)
+init(dim=2, arch='cpu')
 
 mpm = MPM()
 

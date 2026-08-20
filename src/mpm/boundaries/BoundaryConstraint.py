@@ -439,7 +439,16 @@ class BoundaryConstraints(object):
         if sims.ptraction_method == "Virtual":
             raise RuntimeError("Please input virtual stress field from function /mainMPM -> MPM().add_virtual_stress_field/")
         traction_force = DictIO.GetEssential(boundary, "Pressure") 
-        if np.linalg.norm(np.array(traction_force)) == 0: return
+        traction_norm = np.linalg.norm(np.asarray(traction_force, dtype=np.float64))
+        fluid_traction = [0., 0.]
+        if sims.material_type == "TwoPhaseSingleLayer":
+            fluid_traction = DictIO.GetEssential(boundary, "FluidPressure")
+            fluid_norm = np.linalg.norm(np.asarray(fluid_traction, dtype=np.float64))
+            if traction_norm <= 1e-12 and fluid_norm <= 1e-12:
+                return
+        else:
+            if traction_norm <= 1e-12:
+                return
         
         if self.particle_traction is None:
             raise RuntimeError("Error:: /max_particle_traction_constraint/ is set as zero!")
@@ -461,9 +470,7 @@ class BoundaryConstraints(object):
             elif len(traction_force) == 3:
                 traction_force = vec3f(traction_force)
 
-        fluid_traction = [0., 0.]
         if sims.material_type == "TwoPhaseSingleLayer":
-            fluid_traction = DictIO.GetEssential(boundary, "FluidPressure") 
             if isinstance(fluid_traction, float):
                 fluid_traction *= DictIO.GetEssential(boundary, "OuterNormal")
             elif isinstance(fluid_traction, (list, tuple)):

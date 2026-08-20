@@ -359,10 +359,19 @@ class NodeTwoPhase2D:
     def _compute_nodal_velocity(self, cutoff):
         if self.m > cutoff:
             self.momentum /= self.m
+        else:
+            self.momentum = ZEROVEC2f
+            self.force = ZEROVEC2f
         if self.ms > cutoff:
             self.momentums /= self.ms
+        else:
+            self.momentums = ZEROVEC2f
+            self.forces = ZEROVEC2f
         if self.mf > cutoff:  
             self.momentumf /= self.mf
+        else:
+            self.momentumf = ZEROVEC2f
+            self.forcef = ZEROVEC2f
 
     @ti.func
     def _update_nodal_force(self, force, forcef):
@@ -390,21 +399,42 @@ class NodeTwoPhase2D:
         self.force = unbalanced_force
 
     @ti.func
-    def _compute_nodal_kinematic_fluid(self, damp, dt):
-        unbalanced_force = self.forcef / self.mf
-        velocity = self.momentumf
-        for d in ti.static(range(2)):
-            if velocity[d] * unbalanced_force[d] > 0.: 
-                unbalanced_force[d] -= damp * ti.abs(unbalanced_force[d]) * sgn(velocity[d])
-        self.momentumf += unbalanced_force * dt[None]   # velocity
-        self.forcef = unbalanced_force   # acceleration
+    def _compute_nodal_kinematic_fluid(self, damp, dt, cutoff, a_limit):
+        # cutoff: minimum fluid-phase nodal mass; below it, nodal states are zeroed.
+        # a_limit: acceleration-magnitude cap to stabilize explicit updates.
+        if self.mf <= cutoff:
+            self.momentumf = ZEROVEC2f
+            self.forcef = ZEROVEC2f
+        else:
+            unbalanced_force = self.forcef / self.mf
+            amag = ti.sqrt(unbalanced_force[0] * unbalanced_force[0] + unbalanced_force[1] * unbalanced_force[1])
+            if amag > a_limit:
+                unbalanced_force *= a_limit / ti.max(amag, 1e-12)
+            velocity = self.momentumf
+            for d in ti.static(range(2)):
+                if velocity[d] * unbalanced_force[d] > 0.: 
+                    unbalanced_force[d] -= damp * ti.abs(unbalanced_force[d]) * sgn(velocity[d])
+            self.momentumf += unbalanced_force * dt[None]   # velocity
+            self.forcef = unbalanced_force   # acceleration
 
     @ti.func
-    def _compute_nodal_kinematic_solid(self, damp, dt):
-        unbalanced_force = (self.force - self.forcef * self.mf) / self.ms
-        forces = unbalanced_force # - damp * unbalanced_force.norm() * vsign(self.momentum)
-        self.momentums += forces * dt[None]
-        self.forces = forces
+    def _compute_nodal_kinematic_solid(self, damp, dt, cutoff, a_limit):
+        # cutoff: minimum solid-phase nodal mass; below it, nodal states are zeroed.
+        # a_limit: acceleration-magnitude cap to stabilize explicit updates.
+        if self.ms <= cutoff:
+            self.momentums = ZEROVEC2f
+            self.forces = ZEROVEC2f
+        else:
+            unbalanced_force = (self.force - self.forcef * self.mf) / self.ms
+            amag = ti.sqrt(unbalanced_force[0] * unbalanced_force[0] + unbalanced_force[1] * unbalanced_force[1])
+            if amag > a_limit:
+                unbalanced_force *= a_limit / ti.max(amag, 1e-12)
+            velocity = self.momentums
+            for d in ti.static(range(2)):
+                if velocity[d] * unbalanced_force[d] > 0.:
+                    unbalanced_force[d] -= damp * ti.abs(unbalanced_force[d]) * sgn(velocity[d])
+            self.momentums += unbalanced_force * dt[None]
+            self.forces = unbalanced_force
 
     @ti.func
     def _update_nodal_kinematic(self):
@@ -460,6 +490,148 @@ class NodeTwoPhase2D:
     #         else:
     #             self.force = ZEROVEC2f
     #             self.momentum = ZEROVEC2f
+
+    @ti.func
+    def rigid_friction_constraint(self, dirs, signs):
+        pass
+
+
+@ti.dataclass
+class NodeTwoFluid2D:
+    # Water-sediment two-fluid grid node. `_f` suffix = water phase, `_s` = sediment phase.
+    m: float
+    mf: float
+    ms: float
+    force_f: vec2f
+    force_s: vec2f
+    momentum_f: vec2f
+    momentum_s: vec2f
+    msed: float      # staging field for sediment mass upwind advection
+    conc: float      # mass-weighted concentration alpha_s (for gradient computation)
+    rhof: float      # Shepard density filter numerator: sum rho_f V W (Eq 4.119)
+    volsum: float    # Shepard density filter denominator: sum V W (Eq 4.119)
+    wsum: float      # sum of shape functions (PIC normalization for sediment G2P)
+
+    @ti.func
+    def _tlgrid_reset(self):
+        self.momentum_f = ZEROVEC2f
+        self.momentum_s = ZEROVEC2f
+        self.force_f = ZEROVEC2f
+        self.force_s = ZEROVEC2f
+
+    @ti.func
+    def _grid_reset(self):
+        self.m = 0.
+        self.mf = 0.
+        self.ms = 0.
+        self.momentum_f = ZEROVEC2f
+        self.momentum_s = ZEROVEC2f
+        self.force_f = ZEROVEC2f
+        self.force_s = ZEROVEC2f
+        self.msed = 0.
+        self.conc = 0.
+        self.rhof = 0.
+        self.volsum = 0.
+        self.wsum = 0.
+
+    @ti.func
+    def _update_nodal_mass(self, m, mf, ms):
+        self.m += m
+        self.mf += mf
+        self.ms += ms
+
+    @ti.func
+    def _update_nodal_momentum(self, momentum_f, momentum_s):
+        self.momentum_f += momentum_f
+        self.momentum_s += momentum_s
+
+    @ti.func
+    def _compute_nodal_velocity(self, cutoff):
+        if self.mf > cutoff:
+            self.momentum_f /= self.mf
+        else:
+            self.momentum_f = ZEROVEC2f
+            self.force_f = ZEROVEC2f
+        if self.ms > cutoff:
+            self.momentum_s /= self.ms
+        else:
+            self.momentum_s = ZEROVEC2f
+            self.force_s = ZEROVEC2f
+
+    @ti.func
+    def _update_nodal_force(self, force_f, force_s):
+        self.force_f += force_f
+        self.force_s += force_s
+
+    @ti.func
+    def _update_external_force(self, external_force_f, external_force_s):
+        self.force_f += external_force_f
+        self.force_s += external_force_s
+
+    @ti.func
+    def _update_internal_force(self, internal_force_f, internal_force_s):
+        self.force_f += internal_force_f
+        self.force_s += internal_force_s
+
+    @ti.func
+    def _compute_nodal_kinematic_water(self, damp, dt, cutoff, a_limit):
+        if self.mf <= cutoff:
+            self.momentum_f = ZEROVEC2f
+            self.force_f = ZEROVEC2f
+        else:
+            unbalanced_force = self.force_f / self.mf
+            amag = ti.sqrt(unbalanced_force[0] * unbalanced_force[0] + unbalanced_force[1] * unbalanced_force[1])
+            if amag > a_limit:
+                unbalanced_force *= a_limit / ti.max(amag, 1e-12)
+            velocity = self.momentum_f
+            for d in ti.static(range(2)):
+                if velocity[d] * unbalanced_force[d] > 0.:
+                    unbalanced_force[d] -= damp * ti.abs(unbalanced_force[d]) * sgn(velocity[d])
+            self.momentum_f += unbalanced_force * dt[None]
+            self.force_f = unbalanced_force
+
+    @ti.func
+    def _compute_nodal_kinematic_sediment(self, damp, dt, cutoff, a_limit):
+        if self.ms <= cutoff:
+            self.momentum_s = ZEROVEC2f
+            self.force_s = ZEROVEC2f
+        else:
+            unbalanced_force = self.force_s / self.ms
+            amag = ti.sqrt(unbalanced_force[0] * unbalanced_force[0] + unbalanced_force[1] * unbalanced_force[1])
+            if amag > a_limit:
+                unbalanced_force *= a_limit / ti.max(amag, 1e-12)
+            velocity = self.momentum_s
+            for d in ti.static(range(2)):
+                if velocity[d] * unbalanced_force[d] > 0.:
+                    unbalanced_force[d] -= damp * ti.abs(unbalanced_force[d]) * sgn(velocity[d])
+            self.momentum_s += unbalanced_force * dt[None]
+            self.force_s = unbalanced_force
+
+    @ti.func
+    def velocity_constraint(self, dirs, prescribed_velocity):
+        self.momentum_f[dirs] = prescribed_velocity
+        self.momentum_s[dirs] = prescribed_velocity
+        self.force_f[dirs] = 0.
+        self.force_s[dirs] = 0.
+
+    @ti.func
+    def rigid_body_velocity_constraint(self, dirs):
+        pass
+
+    @ti.func
+    def reflection_constraint(self, dirs, signs):
+        pre_velocity_f = self.momentum_f[dirs]
+        if pre_velocity_f * signs > 0:
+            self.momentum_f[dirs] = 0.
+            self.force_f[dirs] = 0.
+        pre_velocity_s = self.momentum_s[dirs]
+        if pre_velocity_s * signs > 0:
+            self.momentum_s[dirs] = 0.
+            self.force_s[dirs] = 0.
+
+    @ti.func
+    def rigid_body_reflection_constraint(self, dirs, signs):
+        pass
 
     @ti.func
     def rigid_friction_constraint(self, dirs, signs):

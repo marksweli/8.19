@@ -70,6 +70,8 @@ class myScene(object):
                     if not sims.is_2DAxisy:
                         if sims.material_type == "TwoPhaseSingleLayer":
                             ptemp = ParticleCloudTwoPhase2D
+                        elif sims.material_type == "TwoFluidSediment":
+                            ptemp = ParticleCloudTwoFluid2D
                         else:
                             ptemp = ParticleCloud2D
                     elif sims.is_2DAxisy:
@@ -214,6 +216,8 @@ class myScene(object):
                         gtemp = Nodes2D
                     elif sims.material_type == "TwoPhaseSingleLayer":
                         gtemp = NodeTwoPhase2D
+                    elif sims.material_type == "TwoFluidSediment":
+                        gtemp = NodeTwoFluid2D
                     elif sims.material_type == "TwoPhaseDoubleLayer":
                         raise RuntimeError()
                 elif sims.dimension == 3:
@@ -345,15 +349,15 @@ class myScene(object):
         return find_min_y_position_(int(self.particleNum[0]), self.particle)
     
     def find_bounding_sphere_radius(self):
-        rad_max = find_particle_max_radius_(int(self.particleNum[0]), self.particle)
-        rad_min = find_particle_min_radius_(int(self.particleNum[0]), self.particle)
+        rad_max = find_particle_max_radius_(int(self.particleNum[0]), self.particle, int(self.sims.dimension))
+        rad_min = find_particle_min_radius_(int(self.particleNum[0]), self.particle, int(self.sims.dimension))
         return rad_max, rad_min
     
     def find_particle_min_radius(self):
-        return find_particle_min_radius_(int(self.particleNum[0]), self.particle)
+        return find_particle_min_radius_(int(self.particleNum[0]), self.particle, int(self.sims.dimension))
     
     def find_particle_max_radius(self):
-        return find_particle_max_radius_(int(self.particleNum[0]), self.particle)
+        return find_particle_max_radius_(int(self.particleNum[0]), self.particle, int(self.sims.dimension))
     
     def find_particle_min_mass(self):
         return find_particle_min_mass_(int(self.particleNum[0]), self.particle)

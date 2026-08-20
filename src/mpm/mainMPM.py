@@ -5,6 +5,7 @@ from taichi.lang.impl import current_cfg
 from src.mpm.SpatialHashGrid import SpatialHashGrid
 from src.mpm.engines.ULExplicitEngine import ULExplicitEngine
 from src.mpm.engines.ULExplicitTwoPhaseEngine import ULExplicitTwoPhaseEngine
+from src.mpm.engines.ULExplicitTwoFluidEngine import ULExplicitTwoFluidEngine
 from src.mpm.engines.TLExplicitEngine import TLExplicitEngine
 from src.mpm.engines.ULImplicitEngine import ImplicitEngine
 from src.mpm.GenerateManager import GenerateManager
@@ -29,6 +30,7 @@ class MPM(object):
             print('# =================================================================== #', '\n')
         self.sims = Simulation()
         self.scene = myScene()
+        self.scene.sims = self.sims
         self.generator = GenerateManager()
         self.enginer = None
         self.neighbor = None
@@ -58,6 +60,15 @@ class MPM(object):
         self.sims.set_shape_smoothing(DictIO.GetAlternative(kwargs, "shape_smooth", 0.))
         self.sims.set_pressure_smoothing(DictIO.GetAlternative(kwargs, "pressure_smoothing", False))
         self.sims.set_strain_smoothing(DictIO.GetAlternative(kwargs, "strain_smoothing", False))
+        self.sims.set_pore_pressure_bc(DictIO.GetAlternative(kwargs, "pore_pressure_bc", None))
+        drag_factor = DictIO.GetAlternative(kwargs, "drag_factor", None)
+        enable_drag = DictIO.GetAlternative(kwargs, "enable_drag", None)
+        if drag_factor is None:
+            if enable_drag is None:
+                drag_factor = 1.0
+            else:
+                drag_factor = 1.0 if bool(enable_drag) else 0.0
+        self.sims.set_drag_factor(drag_factor)
         self.sims.set_configuration(DictIO.GetAlternative(kwargs, "configuration", "ULMPM"))
         self.sims.set_material_type(DictIO.GetAlternative(kwargs, "material_type", "Solid"))
         self.sims.set_visualize(DictIO.GetAlternative(kwargs, "visualize", True))
@@ -249,6 +260,8 @@ class MPM(object):
                 if self.sims.solver_type == "Explicit":
                     if self.sims.material_type == "TwoPhaseSingleLayer":
                         self.enginer = ULExplicitTwoPhaseEngine(self.sims)
+                    elif self.sims.material_type == "TwoFluidSediment":
+                        self.enginer = ULExplicitTwoFluidEngine(self.sims)
                     else:
                         self.enginer = ULExplicitEngine(self.sims)
                 elif self.sims.solver_type == "Implicit":

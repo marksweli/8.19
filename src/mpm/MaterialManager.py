@@ -129,7 +129,12 @@ class MaterialHandle(ConstitutiveBase):
                 return BinghamModel(material_type=sims.material_type, configuration=self.get_unified_configuration(sims.configuration), solver_type=sims.solver_type)
             else:
                 raise ValueError(f'Constitutive Model: {constitutive_model} error! Only the following is aviliable:\n{model_type}')
-            
+        elif sims.material_type == "TwoFluidSediment":
+            if sims.configuration == "TLMPM":
+                raise RuntimeError("Only /Explicit/ /ULMPM/ supports the two-fluid sediment model")
+            from src.physics_model.consititutive_model.strain_rate.TwoFluidSediment import TwoFluidSedimentModel
+            return TwoFluidSedimentModel(material_type=sims.material_type, configuration=self.get_unified_configuration(sims.configuration), solver_type=sims.solver_type)
+
     def activate_state_variables(self, sims: Simulation):
         if self.stateDict and self.stateVars is None:
             self.stateVars = ti.Struct.field(self.stateDict, shape=sims.max_particle_num)

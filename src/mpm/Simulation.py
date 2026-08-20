@@ -30,6 +30,8 @@ class Simulation(object):
         self.stabilize = None
         self.pressure_smoothing = False
         self.strain_smoothing = False
+        self.pore_pressure_bc = None
+        self.drag_factor = 1.0
         self.random_field = False
         self.mapping = None
         self.shape_function = None
@@ -134,6 +136,13 @@ class Simulation(object):
                 self.domain = vec3f(domain)
             elif self.dimension == 2:
                 self.domain = vec2f(domain)
+        # 对于所有边界类型，记录域尺寸以便粒子越界时可进行截断/反射
+        if self.dimension >= 1:
+            GlobalVariable.MPMXSIZE = float(self.domain[0])
+        if self.dimension >= 2:
+            GlobalVariable.MPMYSIZE = float(self.domain[1])
+        if self.dimension == 3:
+            GlobalVariable.MPMZSIZE = float(self.domain[2])
         
     def set_boundary(self, boundary):
         BOUNDARY = {
@@ -198,12 +207,14 @@ class Simulation(object):
         self.configuration = configuration
 
     def set_material_type(self, material_type):
-        valid_list = ["Solid", "Fluid", "TwoPhaseSingleLayer", "TwoPhaseDoubleLayer"]
+        valid_list = ["Solid", "Fluid", "TwoPhaseSingleLayer", "TwoPhaseDoubleLayer", "TwoFluidSediment"]
         if not material_type in valid_list:
             raise RuntimeError(f"Keyword:: /material_type/ error. Only {valid_list} is valid!")
         self.material_type = material_type
 
         if self.material_type == "TwoPhaseSingleLayer":
+            GlobalVariable.TWOPHASESINGLELAYER = True
+        elif self.material_type == "TwoFluidSediment":
             GlobalVariable.TWOPHASESINGLELAYER = True
 
     def set_visualize(self, visualize):
@@ -281,6 +292,27 @@ class Simulation(object):
         if free_surface_detection is True:
             self.neighbor_detection = True
             self.boundary_direction_detection = True
+
+    def set_pore_pressure_bc(self, pore_pressure_bc):
+        if pore_pressure_bc is None or pore_pressure_bc is False:
+            self.pore_pressure_bc = None
+            return
+        if not isinstance(pore_pressure_bc, dict):
+            raise RuntimeError("Keyword:: /pore_pressure_bc/ must be a dict, e.g. {'type':'free_surface','value':0}.")
+        bc_type = DictIO.GetAlternative(pore_pressure_bc, "type", None)
+        valid_type = ["free_surface"]
+        if bc_type not in valid_type:
+            raise RuntimeError(f"Keyword:: /pore_pressure_bc:type/ error. Only {valid_type} is valid!")
+        bc_value = float(DictIO.GetAlternative(pore_pressure_bc, "value", 0.))
+        self.pore_pressure_bc = {"type": bc_type, "value": bc_value}
+        if bc_type == "free_surface":
+            self.set_free_surface_detection(True)
+
+    def set_drag_factor(self, drag_factor):
+        drag_factor = float(drag_factor)
+        if drag_factor < 0.0:
+            raise RuntimeError("Keyword:: /drag_factor/ should be non-negative!")
+        self.drag_factor = drag_factor
 
     def set_boundary_direction(self, boundary_direction_detection):
         self.boundary_direction_detection = boundary_direction_detection
@@ -485,4 +517,3 @@ class Simulation(object):
         self.multilevel = int(multilevel)
         self.pre_and_post_smoothing = int(pre_and_post_smoothing)
         self.bottom_smoothing = int(bottom_smoothing)
-

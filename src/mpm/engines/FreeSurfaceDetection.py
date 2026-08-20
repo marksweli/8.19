@@ -7,6 +7,16 @@ from src.utils.ScalarFunction import linearize3D
 from src.utils.VectorFunction import Normalize, Squared
 
 
+@ti.func
+def _characteristic_radius_from_volume(vol: float, dimension: int) -> float:
+    radius = 0.
+    if dimension == 2:
+        radius = ti.sqrt(ti.max(vol, 0.) / ti.math.pi)
+    elif dimension == 3:
+        radius = ti.pow(0.75 * ti.max(vol, 0.) / ti.math.pi, 1. / 3.)
+    return radius
+
+
 @ti.kernel
 def assign_particle_free_surface(start_index: int, end_index: int, particle: ti.template(), materialID: ti.template(), material: ti.template()):
     density_ratio_tolerance = 0.76
@@ -27,7 +37,7 @@ def find_boundary_direction_by_geometry(igrid_size: float, cnum: ti.types.vector
         if particle[np].free_surface == ti.u8(1) and int(particle[np].active) == 1:
             p_coord = particle[np].x
             grid_idx = ti.floor(p_coord * igrid_size, int)
-            smoothing_length = 1.33 * particle[np].rad
+            smoothing_length = 1.33 * _characteristic_radius_from_volume(particle[np].vol, ti.static(p_coord.n))
             bodyID1 = particle[np].bodyID
             renormalization_matrix_inv = ZEROMAT3x3
             temporary_vec = ZEROVEC3f
@@ -62,7 +72,7 @@ def find_free_surface_by_geometry(igrid_size: float, cnum: ti.types.vector(3, in
         if particle[np].free_surface == ti.u8(1) and int(particle[np].active) == 1:
             p_coord = particle[np].x
             grid_idx = ti.floor(p_coord * igrid_size, int)
-            smoothing_length = 1.33 * particle[np].rad
+            smoothing_length = 1.33 * _characteristic_radius_from_volume(particle[np].vol, ti.static(p_coord.n))
 
             x_begin = ti.max(grid_idx[0] - 1, 0)
             x_end = ti.min(grid_idx[0] + 2, cnum[0])
@@ -173,7 +183,7 @@ def kernel_calculate_surface_tension(kappa: float, igrid_size: float, cnum: ti.t
         if particle[np].free_surface == ti.u8(1) and int(particle[np].active) == 1:
             p_coord = particle[np].x
             grid_idx = ti.floor(p_coord * igrid_size, int)
-            smoothing_length = 1.33 * particle[np].rad
+            smoothing_length = 1.33 * _characteristic_radius_from_volume(particle[np].vol, ti.static(p_coord.n))
             epsilon = 0.01 / smoothing_length
 
             x_begin = ti.max(grid_idx[0] - 1, 0)
@@ -200,4 +210,3 @@ def kernel_calculate_surface_tension(kappa: float, igrid_size: float, cnum: ti.t
                             eta += min(Na, Nb) * particle[neighborID].vol * Guassian(smoothing_length, -rel_coord)
             curvature = curvature_star / eta
             particle[np].external_force -= curvature * normala * kappa
-

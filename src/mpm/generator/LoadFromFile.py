@@ -150,7 +150,16 @@ class BodyReader(Generator):
                 if not self.sims.random_field:
                     density = scene.material.matProps[materialID].solid_density
                 densityf = scene.material.matProps[materialID].fluid_density
-                porosity = scene.material.matProps[materialID].porosity
+                porosity = DictIO.GetAlternative(template, "Porosity", scene.material.matProps[materialID].porosity)
+                if isinstance(porosity, (np.ndarray, list, tuple)):
+                    porosity = np.asarray(porosity, dtype=np.float64).reshape(-1)
+                    if porosity.shape[0] != particle_count:
+                        raise RuntimeError(f"Keyword:: /Porosity/ length ({porosity.shape[0]}) should equal particle count ({particle_count})")
+                elif isinstance(porosity, (int, float)):
+                    porosity = np.repeat(float(porosity), particle_count)
+                else:
+                    raise RuntimeError("Keyword:: /Porosity/ should be a scalar or an array-like")
+                porosity = np.ascontiguousarray(porosity)
                 permeability = scene.material.matProps[materialID].permeability
             if materialID <= 0:
                 raise RuntimeError(f"Material ID {materialID} should be larger than 0")
@@ -189,6 +198,11 @@ class BodyReader(Generator):
         elif self.sims.dimension == 2:
             self.set_element_calLength(scene, bodyID, vec2f(psize[0, 0],psize[0, 1]))
             kernel_read_particle_file_2D(scene.particle, int(scene.particleNum[0]), particle_num, coords, volume, bodyID, materialID, density, init_v, fix_v)
+            if self.sims.material_type == "TwoPhaseSingleLayer":
+                start = int(scene.particleNum[0])
+                end = start + particle_num
+                kernel_apply_drag_factor_(start, end, self.sims.drag_factor, scene.particle)
+                kernel_apply_particle_porosity_twophase2D_(start, end, porosity, density, densityf, scene.particle)
 
         self.set_particle_stress(scene, init_particle_num, particle_num, particle_stress)
         scene.push_psize(psize)

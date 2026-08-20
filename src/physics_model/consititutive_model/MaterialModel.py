@@ -149,6 +149,10 @@ class Solid(MaterialModel):
 
     @ti.func    # two phase
     def ComputePressure(self, solid_velocity_gradient, fluid_velocity_gradient, porosity, dt):
+        # Sign convention (TwoPhaseSingleLayer):
+        # - particle.pressure stores pore pressure (compression is positive).
+        # - vs/vf are volumetric strain increments from det(F)-1, so compression gives negative values.
+        # - This function returns a signed pressure increment contribution under that strain convention.
         vs = ((ti.Matrix.identity(float, GlobalVariable.DIMENSION) + solid_velocity_gradient * dt[None]).determinant() - 1.0)
         vf = ((ti.Matrix.identity(float, GlobalVariable.DIMENSION) + fluid_velocity_gradient * dt[None]).determinant() - 1.0)
         return self.fluid_bulk / porosity * ((1.0 - porosity) * vs + porosity * vf)
@@ -307,4 +311,3 @@ class Fluid(MaterialModel):
     @ti.func
     def core(self, np, strain_rate, stateVars, dt): 
         raise NotImplementedError
-
